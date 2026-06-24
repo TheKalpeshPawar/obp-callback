@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Signing in…</title>
+<style>
+  body{font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#0d1117;color:#c9d1d9}
+  .box{text-align:center}
+  a{color:#58a6ff}
+</style>
+</head>
+<body>
+<div class="box">
+  <p>Returning to the app…</p>
+  <p><a id="manual" href="#">Tap here if nothing happens</a></p>
+</div>
+<script>
+  // Bridge: HTTPS redirect (sandbox requirement) -> app custom scheme.
+  var qs = window.location.search || "";
+  var target = "org.mifosx.openbanking://oauth/callback" + qs;
+  document.getElementById("manual").setAttribute("href", target);
+  window.location.replace(target);
+</script>
+</body>
+</html>
