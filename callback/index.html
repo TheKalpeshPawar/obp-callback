@@ -37,9 +37,15 @@
    * Bridge for the HSBC OBIE consent redirect. The logic lives in bridge.js so it can be tested
    * (`node --test`); this file is only the wiring and the UI.
    *
-   * Two delivery paths run, because the page cannot tell which platform opened it:
-   *   - custom scheme -> Android intent-filter / iOS CFBundleURLSchemes
+   * Two delivery paths exist, because the page cannot tell up front which platform opened it:
    *   - loopback      -> desktop HttpServer on 127.0.0.1:8765
+   *   - custom scheme -> Android intent-filter / iOS CFBundleURLSchemes
+   *
+   * They are mutually exclusive, and the loopback probe is what tells them apart: it resolves only
+   * when a desktop listener answers, and rejects with connection-refused when there is none. Both
+   * used to run unconditionally, so desktop would deliver over loopback and then *also* navigate to
+   * the custom scheme -- asking the OS for a handler that only exists once the app is installed, and
+   * surfacing "no application found" on a consent journey that had in fact already succeeded.
    */
   (function main() {
     var raw = readParams(window.location.hash, window.location.search);
@@ -51,32 +57,49 @@
       return;
     }
 
-    /*
-     * Desktop first, and without blocking. If a desktop app is listening this succeeds and it takes
-     * over; if not, the fetch fails silently and the custom scheme below handles mobile. `no-cors`
-     * keeps the browser from complaining about the opaque loopback response.
-     */
-    try {
-      fetch(loopbackUrl(raw), { mode: 'no-cors', cache: 'no-store' }).catch(function () {});
-    } catch (e) { /* desktop app not running — the mobile path below handles it */ }
-
     var target = appUrl(raw);
     document.getElementById('retry').onclick = function () { window.location.href = target; };
 
-    // Mobile: hand off to the native app via the custom scheme.
-    window.location.href = target;
+    function handOffToMobileApp() {
+      window.location.href = target;
+
+      /*
+       * If the hand-off worked we are backgrounded by now and this never runs. If the browser
+       * refused it — iOS Safari blocks custom-scheme navigation that no user gesture initiated —
+       * offer a tap rather than leave the PSU on a page that looks stalled.
+       */
+      setTimeout(function () {
+        document.getElementById('heading').textContent = 'Open the app to continue';
+        document.getElementById('detail').textContent =
+          'Your bank has authorised the request. Reopen the app to finish connecting.';
+        document.getElementById('manual').style.display = 'block';
+      }, 1500);
+    }
 
     /*
-     * If the hand-off worked we are backgrounded by now and this never runs. If the browser refused
-     * it — iOS Safari blocks custom-scheme navigation that no user gesture initiated — offer a tap
-     * rather than leave the PSU on a page that looks stalled.
+     * `no-cors` keeps the browser from complaining about the opaque loopback response. We only need
+     * to know whether anything answered, not what it said.
      */
-    setTimeout(function () {
-      document.getElementById('heading').textContent = 'Open the app to continue';
-      document.getElementById('detail').textContent =
-        'Your bank has authorised the request. Reopen the app to finish connecting.';
-      document.getElementById('manual').style.display = 'block';
-    }, 1500);
+    var probe;
+    try {
+      probe = fetch(loopbackUrl(raw), { mode: 'no-cors', cache: 'no-store' });
+    } catch (e) {
+      // fetch unavailable or threw synchronously — treat as "no desktop listener".
+      probe = Promise.reject(e);
+    }
+
+    probe.then(
+      function () {
+        // A desktop listener took it. Leave the custom scheme alone.
+        document.getElementById('heading').textContent = 'Consent received';
+        document.getElementById('detail').textContent =
+          'You can close this tab and return to the app.';
+      },
+      function () {
+        // Nothing on loopback, so this is mobile.
+        handOffToMobileApp();
+      },
+    );
   })();
 </script>
 </body>
